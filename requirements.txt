@@ -1,0 +1,17 @@
+pandas>=2.0
+numpy>=1.24
+pyarrow>=14.0
+
+# 交易所
+ccxt>=4.0
+
+# UI
+streamlit>=1.30
+plotly>=5.18
+
+# 工具
+python-dotenv>=1.0
+schedule>=1.2
+
+# 测试
+pytest>=7.0

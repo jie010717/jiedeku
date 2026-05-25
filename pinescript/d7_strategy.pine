@@ -1,0 +1,130 @@
+// D7 量化交易系统 - TradingView 策略指标
+// 功能：震荡区间检测 + AI动态Fibonacci + 买卖信号 + 风控
+//@version=5
+indicator("D7 AI Fib Range Strategy", overlay=true, max_lines_count=500, max_labels_count=500)
+
+// === 参数设置 ===
+grp_range = "震荡区间检测"
+range_lookback = input.int(72, "区间回溯周期", group=grp_range)
+range_max_width = input.float(20.0, "最大区间宽度%", group=grp_range) / 100
+range_min_touches = input.int(2, "最少触碰次数", group=grp_range)
+breakout_buffer = input.float(0.3, "突破缓冲%", group=grp_range) / 100
+
+grp_fib = "AI Fibonacci"
+fib_zigzag_pct = input.float(5.0, "ZigZag反转%", group=grp_fib) / 100
+fib_show_levels = input.bool(true, "显示Fib层级", group=grp_fib)
+
+grp_filter = "信号过滤"
+ema_period = input.int(200, "EMA周期", group=grp_filter)
+rsi_period = input.int(14, "RSI周期", group=grp_filter)
+rsi_buy_max = input.float(35.0, "RSI买入上限", group=grp_filter)
+rsi_sell_min = input.float(65.0, "RSI卖出下限", group=grp_filter)
+vol_surge = input.float(1.5, "成交量放大倍数", group=grp_filter)
+
+grp_risk = "风控"
+stop_loss_pct = input.float(3.0, "止损%", group=grp_risk) / 100
+take_profit_pct = input.float(5.0, "止盈%", group=grp_risk) / 100
+
+// === 指标计算 ===
+ema200 = ta.ema(close, ema_period)
+rsi = ta.rsi(close, rsi_period)
+vol_ma = ta.sma(volume, 24)
+vol_surge_flag = volume > vol_ma * vol_surge
+
+// === 震荡区间检测 ===
+range_high = ta.highest(high, range_lookback)
+range_low = ta.lowest(low, range_lookback)
+range_pct95 = ta.percentile_linear_interpolation(high, range_lookback, 95)
+range_pct5 = ta.percentile_linear_interpolation(low, range_lookback, 5)
+
+range_width = (range_pct95 - range_pct5) / range_pct5
+is_range_valid = range_width <= range_max_width and range_width > 0
+
+// 触碰计数
+var int touches_high = 0
+var int touches_low = 0
+buffer_zone = (range_pct95 - range_pct5) * 0.05
+
+if high >= range_pct95 - buffer_zone
+    touches_high += 1
+if low <= range_pct5 + buffer_zone
+    touches_low += 1
+
+// 每N根K线重置
+if bar_index % range_lookback == 0
+    touches_high := 0
+    touches_low := 0
+
+is_ranging = is_range_valid and touches_high >= range_min_touches and touches_low >= range_min_touches
+
+// === ZigZag 枢轴点检测 ===
+var float zz_last_high = na
+var float zz_last_low = na
+var int zz_dir = 0
+
+if not na(close[1])
+    change_pct = (close - close[1]) / close[1]
+    if change_pct >= fib_zigzag_pct and zz_dir <= 0
+        zz_last_low := low
+        zz_dir := 1
+    else if change_pct <= -fib_zigzag_pct and zz_dir >= 0
+        zz_last_high := high
+        zz_dir := -1
+
+swing_high = not na(zz_last_high) ? zz_last_high : ta.highest(high, range_lookback)
+swing_low = not na(zz_last_low) ? zz_last_low : ta.lowest(low, range_lookback)
+fib_diff = swing_high - swing_low
+
+// === AI 动态 Fibonacci 层级 ===
+volatility = ta.stdev(close / close[1] - 1, 20)
+vol_factor = 1.0 + math.max(-0.1, math.min(0.3, (volatility - 0.02) * 10))
+
+fib_236 = swing_high - fib_diff * (0.236 * vol_factor)
+fib_382 = swing_high - fib_diff * (0.382 * vol_factor)
+fib_500 = swing_high - fib_diff * (0.500 * vol_factor)
+fib_618 = swing_high - fib_diff * (0.618 * vol_factor)
+fib_786 = swing_high - fib_diff * (0.786 * vol_factor)
+
+// 绘制 Fibonacci 层级
+plot(fib_show_levels and is_ranging ? fib_236 : na, "Fib 23.6%", color.new(color.gray, 50), 1)
+plot(fib_show_levels and is_ranging ? fib_382 : na, "Fib 38.2%", color.new(color.blue, 50), 1)
+plot(fib_show_levels and is_ranging ? fib_500 : na, "Fib 50.0%", color.new(color.orange, 50), 1)
+plot(fib_show_levels and is_ranging ? fib_618 : na, "Fib 61.8%", color.new(color.red, 50), 1)
+plot(fib_show_levels and is_ranging ? fib_786 : na, "Fib 78.6%", color.new(color.purple, 50), 1)
+
+// === 买卖信号 ===
+near_fib_618 = math.abs(close - fib_618) / close < 0.005
+near_fib_786 = math.abs(close - fib_786) / close < 0.005
+near_fib_382 = math.abs(close - fib_382) / close < 0.005
+
+buy_signal = is_ranging and (near_fib_618 or near_fib_786) and rsi < rsi_buy_max and close > ema200
+sell_signal = is_ranging and (near_fib_382 or near_fib_618) and rsi > rsi_sell_min and close < ema200
+strong_buy = buy_signal and vol_surge_flag
+
+// 绘制信号
+plotshape(buy_signal, "买入", shape.triangleup, location.belowbar, color.green, size=size.small)
+plotshape(strong_buy, "强买", shape.triangleup, location.belowbar, color.lime, size=size.normal)
+plotshape(sell_signal, "卖出", shape.triangledown, location.abovebar, color.red, size=size.small)
+
+// === 区间绘制 ===
+plot(is_ranging ? range_pct95 : na, "区间上沿", color.new(color.red, 30), 2, plot.style_stepline)
+plot(is_ranging ? range_pct5 : na, "区间下沿", color.new(color.green, 30), 2, plot.style_stepline)
+plot(ema200, "EMA200", color.new(color.yellow, 30), 1)
+
+// === 背景色标识市场状态 ===
+bgcolor(is_ranging ? color.new(color.blue, 95) : na, title="震荡区间")
+
+// === 止盈止损参考线 ===
+var float entry_price = na
+if buy_signal and na(entry_price)
+    entry_price := close
+if sell_signal
+    entry_price := na
+
+plot(not na(entry_price) ? entry_price * (1 + take_profit_pct) : na, "止盈线", color.new(color.green, 60), 1, plot.style_linebr)
+plot(not na(entry_price) ? entry_price * (1 - stop_loss_pct) : na, "止损线", color.new(color.red, 60), 1, plot.style_linebr)
+
+// === 告警 ===
+alertcondition(buy_signal, "D7买入信号", "D7: {{ticker}} 触发买入信号 @ {{close}}")
+alertcondition(strong_buy, "D7强买信号", "D7: {{ticker}} 强买信号(放量) @ {{close}}")
+alertcondition(sell_signal, "D7卖出信号", "D7: {{ticker}} 触发卖出信号 @ {{close}}")

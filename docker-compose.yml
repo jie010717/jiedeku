@@ -1,0 +1,51 @@
+version: "3.8"
+
+services:
+  trading-engine:
+    build: .
+    container_name: d7-trading-engine
+    command: python main.py --mode live
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json; json.load(open('data/live_state.json'))"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+
+  dashboard:
+    build: .
+    container_name: d7-dashboard
+    command: streamlit run dashboard/app.py --server.port 8501 --server.address 0.0.0.0
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      - trading-engine
+    restart: unless-stopped
+
+  scalper:
+    build: .
+    container_name: d7-scalper
+    command: python main.py --mode scalp
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      - trading-engine
+    restart: unless-stopped
+    profiles:
+      - scalp
+
+  admin:
+    build: .
+    container_name: d7-admin
+    command: streamlit run admin/app.py --server.port 8502 --server.address 0.0.0.0
+    ports:
+      - "8502:8502"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
